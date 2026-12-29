@@ -76,7 +76,7 @@ impl<'a> ChessParserBuilder<'a> {
 pub trait ChessParser<'a> {
     fn parse(&self, file: File) -> ChessParserIterator<'a, File>;
 
-    fn parse_string<'b>(&self, s: &'b String) -> ChessParserIterator<&'b [u8]>;
+    fn parse_string<'b>(&self, s: &'b String) -> ChessParserIterator<'_, &'b [u8]>;
 }
 
 pub struct ChessParserImpl<'a> {
@@ -89,7 +89,7 @@ impl<'a> ChessParser<'a> for ChessParserImpl<'a> {
         return ChessParserIterator::new(&self.config, reader);
     }
 
-    fn parse_string<'b>(&self, s: &'b String) -> ChessParserIterator<&'b [u8]> {
+    fn parse_string<'b>(&self, s: &'b String) -> ChessParserIterator<'_, &'b [u8]> {
         let reader = BufReader::new(s.as_bytes());
         return ChessParserIterator::new(&self.config, reader);
     }
