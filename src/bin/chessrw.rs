@@ -54,7 +54,7 @@ pub fn main() -> std::io::Result<()> {
             .arg(Arg::with_name("novariations").long("novariations"))
             .arg(Arg::with_name("notags").long("notags"))
             .arg(Arg::with_name("onlymoves").long("onlymoves").help("Write only moves (alias for --nocomments --novariations --notags)."))
-            .arg(Arg::with_name("players").long("players").takes_value(true).help("A comma separated list of players. \
+            .arg(Arg::with_name("players").long("players").takes_value(true).allow_hyphen_values(true).help("A comma separated list of players. \
                 Put an * as first character to get only games between players. \
                 Put a +, - or = as first character of a player to get only wins, loses or draws for that player."))
             .arg(Arg::with_name("whitewins").long("whitewins"))
