@@ -153,15 +153,15 @@ pub fn main() -> std::io::Result<()> {
         println!("{} games red in {}.", count.separated_string(), format_duration(start.elapsed()));
     }
 
-    if !&parsed.get_errors().is_empty() {
-        println!("{} errors found:", &parsed.get_errors().len());
-        &parsed.get_errors().iter().for_each(|s| println!("{}", s));
+    if !parsed.get_errors().is_empty() {
+        println!("{} errors found:", parsed.get_errors().len());
+        parsed.get_errors().iter().for_each(|s| println!("{}", s));
     }
 
     Result::Ok(())
 }
 
-fn iterate<F>(iterator: &mut ChessParserIterator<File>, position: Option<ChessPosition>, f: F) -> i64 where F: Fn(&ChessGame) -> () {
+fn iterate<F>(iterator: &mut ChessParserIterator<File>, position: Option<ChessPosition>, f: F) -> i64 where F: Fn(&dyn ChessGame) -> () {
     let mut count = 0;
     let mut tot_count = 1;
 
@@ -193,7 +193,7 @@ fn iterate_with_threads(iterator: &mut ChessParserIterator<File>, position: Opti
     let games_to_check_arc : Arc<Mutex<Vec<ChessGameImpl>>> = Arc::new(Mutex::new(Vec::new()));
     let writer_arc = Arc::new(Mutex::new(writer));
 
-    let mut tot_count = 1;
+    let mut tot_count = 0;
 
     let mut threads = Vec::new();
 
@@ -206,15 +206,15 @@ fn iterate_with_threads(iterator: &mut ChessParserIterator<File>, position: Opti
         threads.push(thread::spawn(move || {
             loop {
 
-                let mut game = None;
-
-                {
+                let game = {
                     let mut locked_gtc = games_to_check_for_thread.lock().unwrap();
-                    game = locked_gtc.pop();
-                }
+                    locked_gtc.pop()
+                };
 
                 if game.is_some() {
                     let g = game.unwrap();
+
+                    tot_count += 1;
 
                     if match contains(&g, &position.unwrap()) {
                             Ok(value) => value,
@@ -253,7 +253,6 @@ fn iterate_with_threads(iterator: &mut ChessParserIterator<File>, position: Opti
     while iterator.next_temp() {
         let mut locked_gtc = games_to_check_for_main.lock().unwrap();
         locked_gtc.push(iterator.to_game());
-        tot_count += 1;
     }
 
     {
@@ -272,15 +271,13 @@ fn iterate_with_threads(iterator: &mut ChessParserIterator<File>, position: Opti
     *count
 }
 
-fn contains(game: &ChessGame, position: &ChessPosition) -> Result<bool,String> {
+fn contains(game: &dyn ChessGame, position: &ChessPosition) -> Result<bool,String> {
     let mut p = game.initial_position().unwrap().clone();
     let mut count = 1;
     for mv in game.get_moves().iter() {
         // println!("Move {} (n. {})", mv, count);
-        let applied = p.apply_move(mv);
-        if applied.is_some() {
-            return Err(format!("move n. {}: {}", count, applied.unwrap()));
-        }
+        p.apply_move(mv)
+            .map_err(|it| format!("move n. {}: {it}", count))?;
         if p.board == position.board {
             return Ok(true);
         }
@@ -310,7 +307,7 @@ struct TagsFilter<'a> {
 
 impl <'a> TagsFilter<'a> {
 
-    fn new(matches: &'a ArgMatches<'a>) -> TagsFilter {
+    fn new(matches: &'a ArgMatches<'a>) -> TagsFilter<'a> {
         TagsFilter{ white_wins: matches.is_present("whitewins"), black_wins: matches.is_present("blackwins"), 
             draw: matches.is_present("draw"), min_ply_count: matches.value_of("minplycount"),
             players : matches.value_of("players")}
@@ -415,99 +412,104 @@ impl <'a> TagsFilter<'a> {
 }
 
 #[cfg(test)]
+mod tests  {
+    use indexmap::IndexMap;
 
-fn tags_filter_players(players: &str) -> TagsFilter {
-    TagsFilter{
-        white_wins: false,
-        black_wins: false,
-        draw: false,
-        min_ply_count: None,
-        players: Some(players),
+    use crate::TagsFilter;
+
+    fn tags_filter_players<'a>(players: &'a str) -> TagsFilter<'a> {
+        TagsFilter{
+            white_wins: false,
+            black_wins: false,
+            draw: false,
+            min_ply_count: None,
+            players: Some(players),
+        }
     }
-}
 
-fn white_vs_black(white: &str, black: &str, result: Option<&str>) -> IndexMap<String,String> {
-    let mut tags : IndexMap<String,String> = IndexMap::new();
-    tags.insert("White".to_string(), white.to_string());
-    tags.insert("Black".to_string(), black.to_string());
+    fn white_vs_black(white: &str, black: &str, result: Option<&str>) -> IndexMap<String,String> {
+        let mut tags : IndexMap<String,String> = IndexMap::new();
+        tags.insert("White".to_string(), white.to_string());
+        tags.insert("Black".to_string(), black.to_string());
 
-    if result.is_some() {
-        tags.insert("Result".to_string(), result.unwrap().to_string());
+        if result.is_some() {
+            tags.insert("Result".to_string(), result.unwrap().to_string());
+        }
+        tags
     }
-    tags
-}
 
-#[test]
-fn filter_players() {
-    let tags_filter = tags_filter_players("capablanca");
+    #[test]
+    fn filter_players() {
+        let tags_filter = tags_filter_players("capablanca");
 
-    let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", None);
+        let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", None);
 
-    assert_eq!(tags_filter.filter_players(&tags), true);
-}
+        assert_eq!(tags_filter.filter_players(&tags), true);
+    }
 
-#[test]
-fn filter_players_wins() {
-    let tags_filter = tags_filter_players("+capablanca");
+    #[test]
+    fn filter_players_wins() {
+        let tags_filter = tags_filter_players("+capablanca");
 
-    let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", Some("1-0"));
+        let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", Some("1-0"));
 
-    assert_eq!(tags_filter.filter_players(&tags), true);
-}
+        assert_eq!(tags_filter.filter_players(&tags), true);
+    }
 
-#[test]
-fn filter_players_wins_fail() {
-    let tags_filter = tags_filter_players("+capablanca");
+    #[test]
+    fn filter_players_wins_fail() {
+        let tags_filter = tags_filter_players("+capablanca");
 
-    let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", Some("0-1"));
+        let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", Some("0-1"));
 
-    assert_eq!(tags_filter.filter_players(&tags), false);
-}
+        assert_eq!(tags_filter.filter_players(&tags), false);
+    }
 
-#[test]
-fn filter_players_loose() {
-    let tags_filter = tags_filter_players("-capablanca");
+    #[test]
+    fn filter_players_loose() {
+        let tags_filter = tags_filter_players("-capablanca");
 
-    let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", Some("0-1"));
+        let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", Some("0-1"));
 
-    assert_eq!(tags_filter.filter_players(&tags), true);
-}
+        assert_eq!(tags_filter.filter_players(&tags), true);
+    }
 
-#[test]
-fn filter_players_between() {
-    let tags_filter = tags_filter_players("*capablanca,corzo");
+    #[test]
+    fn filter_players_between() {
+        let tags_filter = tags_filter_players("*capablanca,corzo");
 
-    let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", None);
+        let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", None);
 
-    assert_eq!(tags_filter.filter_players(&tags), true);
-}
+        assert_eq!(tags_filter.filter_players(&tags), true);
+    }
 
-#[test]
-fn filter_players_between_wins() {
-    let tags_filter = tags_filter_players("*+capablanca,corzo");
+    #[test]
+    fn filter_players_between_wins() {
+        let tags_filter = tags_filter_players("*+capablanca,corzo");
 
-    let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", Some("1-0"));
+        let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", Some("1-0"));
 
-    assert_eq!(tags_filter.filter_players(&tags), true);
-}
+        assert_eq!(tags_filter.filter_players(&tags), true);
+    }
 
-#[test]
-fn filter_players_between_wins_fail() {
-    let tags_filter = tags_filter_players("*+capablanca,corzo");
+    #[test]
+    fn filter_players_between_wins_fail() {
+        let tags_filter = tags_filter_players("*+capablanca,corzo");
 
-    let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", Some("0-1"));
+        let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", Some("0-1"));
 
-    assert_eq!(tags_filter.filter_players(&tags), false);
-}
+        assert_eq!(tags_filter.filter_players(&tags), false);
+    }
 
-#[test]
-/**
- * Impossible since both cannot win!!!
- */
-fn filter_players_between_wins_impossible_fail() {
-    let tags_filter = tags_filter_players("*+capablanca,+corzo");
+    #[test]
+    /**
+     * Impossible since both cannot win!!!
+     */
+    fn filter_players_between_wins_impossible_fail() {
+        let tags_filter = tags_filter_players("*+capablanca,+corzo");
 
-    let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", Some("1-0"));
+        let tags = white_vs_black("Capablanca, Jose Raul", "Corzo y Prinzipe, Juan", Some("1-0"));
 
-    assert_eq!(tags_filter.filter_players(&tags), false);
+        assert_eq!(tags_filter.filter_players(&tags), false);
+    }
 }

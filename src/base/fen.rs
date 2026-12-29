@@ -1,35 +1,27 @@
-use base::position::*;
+use crate::base::position::{ChessBoard, ChessColor, ChessPosition, Square, char_to_piece};
 
 lazy_static! {
-    pub static ref FEN_PARSER: FENParser = {
-        FENParserBuilder::new().build()
-    };
+    pub static ref FEN_PARSER: FENParser = FENParserBuilder::new().build();
 }
 
-pub struct FENParserBuilder {
-}
+pub struct FENParserBuilder {}
 
 impl FENParserBuilder {
-
     pub fn new() -> Self {
-        return FENParserBuilder{};
+        return FENParserBuilder {};
     }
 
     pub fn build(&self) -> FENParser {
-        return FENParser{};
+        return FENParser {};
     }
-
 }
 
-pub struct FENParser {
-
-}
+pub struct FENParser {}
 
 impl FENParser {
-
-    pub fn parse(&self, fen: &str) -> Result<ChessPosition,String> {
+    pub fn parse(&self, fen: &str) -> Result<ChessPosition, String> {
         let mut rank = 8;
-        let mut file : u8 = 1; //'a'
+        let mut file: u8 = 1; //'a'
         let mut offset = 0;
         //Chessboard chessboard = new Chessboard();
         let mut status = 0;
@@ -39,7 +31,7 @@ impl FENParser {
         let mut white_queen_side_castling = false;
         let mut black_queen_side_castling = false;
         let mut en_passant_target_square_string = String::new();
-//        Square enPassantTargetSquare = null;
+        //        Square enPassantTargetSquare = null;
         let mut half_move_clock_string = String::new();
         let mut half_move_clock = 0;
         let mut full_move_number_string = String::new();
@@ -48,7 +40,7 @@ impl FENParser {
 
         for c in fen.chars() {
             offset += 1;
-            
+
             if c == ' ' {
                 status += 1;
                 continue;
@@ -74,29 +66,24 @@ impl FENParser {
                         file++;
                     }catch(IllegalArgumentException e) {
                         throw new IllegalFormatException(
-                            "Unknown piece data at offset " + offset + 
+                            "Unknown piece data at offset " + offset +
                             " (" + new String(cbuf) + ")", e);
                     }
                     */
 
-                    let piece_result = char_to_piece(c);
+                    let piece_result = char_to_piece(c)
+                        .map_err(|it| format!("Error parsing fen at offset {offset} : {it}"))?;
 
-                    if piece_result.is_err() {
-                        return Err(format!("Error parsing fen at offset {} : {}", offset, piece_result.unwrap_err()));
-                    }
+                    chessboard
+                        .set_piece(file, rank, piece_result)
+                        .map_err(|it| format!("Error parsing fen at offset {offset} : {it}"))?;
 
-                    let result = chessboard.set_piece(file, rank, piece_result.unwrap());
-
-                    if result.is_some() {
-                        return Err(format!("Error parsing fen at offset {} : {}", offset, result.unwrap()));
-                    }
                     file += 1;
                 }
-
             } else if status == 1 {
                 if c == 'b' {
                     active_color = ChessColor::Black;
-                }else{
+                } else {
                     active_color = ChessColor::White;
                 }
             } else if status == 2 {
@@ -110,10 +97,11 @@ impl FENParser {
                     black_queen_side_castling = true;
                 } else if c == '-' {
                 } else {
-                    return Result::Err(format!("Unknown castling information at offset {} ({}).", 
-                        offset, c));
+                    return Result::Err(format!(
+                        "Unknown castling information at offset {} ({}).",
+                        offset, c
+                    ));
                 }
-
             } else if status == 3 {
                 if c != '-' {
                     en_passant_target_square_string.push(c);
@@ -139,32 +127,41 @@ impl FENParser {
         } else {
             None
         };
-        
+
         if half_move_clock_string.len() > 0 {
             match half_move_clock_string.parse::<u16>() {
                 Ok(num) => half_move_clock = num,
-                Err(_) => 
-                    return Result::Err(format!("Unknown half move clock ({}).", 
-                        half_move_clock_string))
+                Err(_) => {
+                    return Result::Err(format!(
+                        "Unknown half move clock ({}).",
+                        half_move_clock_string
+                    ));
+                }
             }
         }
 
         if full_move_number_string.len() > 0 {
             match full_move_number_string.parse::<u16>() {
                 Ok(num) => full_move_number = num,
-                Err(_) => 
-                    return Result::Err(format!("Unknown full move number ({}).", 
-                        half_move_clock_string))
+                Err(_) => {
+                    return Result::Err(format!(
+                        "Unknown full move number ({}).",
+                        half_move_clock_string
+                    ));
+                }
             }
         }
 
-        Result::Ok(ChessPosition{active_color: active_color, half_move_clock: half_move_clock,
-            full_move_number: full_move_number, 
-            white_king_side_castling: white_king_side_castling, 
+        Result::Ok(ChessPosition {
+            active_color: active_color,
+            half_move_clock: half_move_clock,
+            full_move_number: full_move_number,
+            white_king_side_castling: white_king_side_castling,
             black_king_side_castling: black_king_side_castling,
             white_queen_side_castling: white_queen_side_castling,
             black_queen_side_castling: black_queen_side_castling,
-            board: chessboard, en_passant_target_square: en_passant_target_square})
+            board: chessboard,
+            en_passant_target_square: en_passant_target_square,
+        })
     }
-
 }

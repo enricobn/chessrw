@@ -1,25 +1,26 @@
-use std::fs::File;
-use std::io::BufReader;
-use std::io::BufRead;
-use std::io::Read;
 use std::char;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::fs::File;
+use std::io::BufRead;
+use std::io::BufReader;
+use std::io::Read;
 
+use indexmap::IndexMap;
 use indicatif::ProgressBar;
 use indicatif::ProgressStyle;
-use indexmap::IndexMap;
 
-use base::tag::*;
-use base::fen::*;
-use base::position::*;
-use base::game::*;
+use crate::base::fen::FEN_PARSER;
+use crate::base::game::ChessGame;
+use crate::base::game::ChessGameImpl;
+use crate::base::position::ChessPosition;
+use crate::base::tag::Tag;
 
 #[derive(Clone)]
 pub struct ChessParserConfig<'a> {
     ignore_comments: bool,
     ignore_variations: bool,
-    tag_filter: Option<&'a Fn(&IndexMap<String,String>) -> bool>,
+    tag_filter: Option<&'a dyn Fn(&IndexMap<String, String>) -> bool>,
     debug: bool,
     file_size: u64,
     progress: bool,
@@ -29,11 +30,18 @@ pub struct ChessParserBuilder<'a> {
     config: ChessParserConfig<'a>,
 }
 
-impl <'a> ChessParserBuilder<'a> {
-
+impl<'a> ChessParserBuilder<'a> {
     pub fn new() -> Self {
-        return ChessParserBuilder{config: ChessParserConfig{ignore_comments: false, ignore_variations: false, 
-            tag_filter: None, debug: false, file_size: 0, progress: false}};
+        return ChessParserBuilder {
+            config: ChessParserConfig {
+                ignore_comments: false,
+                ignore_variations: false,
+                tag_filter: None,
+                debug: false,
+                file_size: 0,
+                progress: false,
+            },
+        };
     }
 
     pub fn ignore_comments(&mut self) {
@@ -44,7 +52,7 @@ impl <'a> ChessParserBuilder<'a> {
         self.config.ignore_variations = true;
     }
 
-    pub fn tag_filter(&mut self, filter: &'a Fn(&IndexMap<String,String>) -> bool) {
+    pub fn tag_filter(&mut self, filter: &'a dyn Fn(&IndexMap<String, String>) -> bool) {
         self.config.tag_filter = Some(filter);
     }
 
@@ -60,48 +68,42 @@ impl <'a> ChessParserBuilder<'a> {
         self.config.progress = progress;
     }
 
-    pub fn build(&self) -> ChessParserImpl {
+    pub fn build(&'a self) -> ChessParserImpl<'a> {
         return ChessParserImpl::new(&self.config);
     }
-
 }
 
 pub trait ChessParser<'a> {
+    fn parse(&self, file: File) -> ChessParserIterator<'a, File>;
 
-    fn parse(&self, file: File) -> ChessParserIterator<File>;
-
-    fn parse_string(&self, s: &'a String) -> ChessParserIterator<&'a [u8]>;
-
+    fn parse_string<'b>(&self, s: &'b String) -> ChessParserIterator<&'b [u8]>;
 }
 
 pub struct ChessParserImpl<'a> {
     config: &'a ChessParserConfig<'a>,
 }
 
-impl <'a> ChessParser<'a> for ChessParserImpl<'a> {
-
-    fn parse(&self, file: File) -> ChessParserIterator<File> {
+impl<'a> ChessParser<'a> for ChessParserImpl<'a> {
+    fn parse(&self, file: File) -> ChessParserIterator<'a, File> {
         let reader = BufReader::new(file);
         return ChessParserIterator::new(&self.config, reader);
     }
 
-    fn parse_string(&self, s: &'a String) -> ChessParserIterator<&'a [u8]> {
+    fn parse_string<'b>(&self, s: &'b String) -> ChessParserIterator<&'b [u8]> {
         let reader = BufReader::new(s.as_bytes());
         return ChessParserIterator::new(&self.config, reader);
     }
 }
 
-impl <'a> ChessParserImpl<'a> {
-
+impl<'a> ChessParserImpl<'a> {
     pub fn new(config: &'a ChessParserConfig<'a>) -> Self {
-        return ChessParserImpl::<'a>{config: config};
+        return ChessParserImpl::<'a> { config: config };
     }
-
 }
 
 type Int = i16;
 
-pub struct ChessParserIterator<'a,R: Read> {
+pub struct ChessParserIterator<'a, R: Read> {
     config: &'a ChessParserConfig<'a>,
     file_reader: BufReader<R>,
     buf: String,
@@ -111,15 +113,15 @@ pub struct ChessParserIterator<'a,R: Read> {
     last_char: char,
     not_parsed: String,
     result_from_moves: String,
-    tags: IndexMap<String,String>, // TODO use a linked hash map?
+    tags: IndexMap<String, String>, // TODO use a linked hash map?
     end_parse: bool,
-    variations: HashMap<Int,Vec<String>>,
-    after_variations_comments: HashMap<Int,HashMap<Int,String>>,
-    comments: HashMap<Int,String>,
+    variations: HashMap<Int, Vec<String>>,
+    after_variations_comments: HashMap<Int, HashMap<Int, String>>,
+    comments: HashMap<Int, String>,
     tag_key: String,
     tag_value: String,
     variation_count: i32,
-    nags: HashMap<Int,Vec<String>>,
+    nags: HashMap<Int, Vec<String>>,
     ch: char,
     skip_game: bool,
     bytes: usize,
@@ -153,26 +155,50 @@ fn result_from_pgn(s: &String) -> Result<GameResultReason, ()> {
     }
 }
 
-impl <'a, R: Read> ChessParserIterator<'a,R> {
-
+impl<'a, R: Read> ChessParserIterator<'a, R> {
     pub fn new(config: &'a ChessParserConfig<'a>, file_reader: BufReader<R>) -> Self {
         let pb = ProgressBar::new(config.file_size);
         pb.set_style(ProgressStyle::default_bar()
             .template("{spinner:.green} [{elapsed_precise}] [{bar:40.cyan/blue}] {bytes}/{total_bytes} ({eta})")
             .progress_chars("#>-"));
-        return ChessParserIterator{config: config, file_reader: file_reader, buf: String::new(), moves: Vec::new(), 
-            curr_move: String::new(), status: Status::Headings, last_char: char::from_digit(0, 10).unwrap(),
-            not_parsed: String::new(), result_from_moves: String::new(), tags: IndexMap::new(), end_parse: false,
-            variations: HashMap::new(), after_variations_comments: HashMap::new(), comments: HashMap::new(),
-            tag_key: String::new(), tag_value: String::new(),  
-            variation_count: 0, nags: HashMap::new(), 
-            ch: char::from_digit(0, 10).unwrap(), skip_game: false, bytes: 0, 
-            progress_bar: pb, errors: Vec::new(), line: 0};
+        return ChessParserIterator {
+            config: config,
+            file_reader: file_reader,
+            buf: String::new(),
+            moves: Vec::new(),
+            curr_move: String::new(),
+            status: Status::Headings,
+            last_char: char::from_digit(0, 10).unwrap(),
+            not_parsed: String::new(),
+            result_from_moves: String::new(),
+            tags: IndexMap::new(),
+            end_parse: false,
+            variations: HashMap::new(),
+            after_variations_comments: HashMap::new(),
+            comments: HashMap::new(),
+            tag_key: String::new(),
+            tag_value: String::new(),
+            variation_count: 0,
+            nags: HashMap::new(),
+            ch: char::from_digit(0, 10).unwrap(),
+            skip_game: false,
+            bytes: 0,
+            progress_bar: pb,
+            errors: Vec::new(),
+            line: 0,
+        };
     }
 
     pub fn to_game(&self) -> ChessGameImpl {
-        ChessGameImpl::new(self.tags.clone(), self.moves.clone(), self.comments.clone(), self.variations.clone(),
-            self.after_variations_comments.clone(), self.result_from_moves.clone(), self.nags.clone())
+        ChessGameImpl::new(
+            self.tags.clone(),
+            self.moves.clone(),
+            self.comments.clone(),
+            self.variations.clone(),
+            self.after_variations_comments.clone(),
+            self.result_from_moves.clone(),
+            self.nags.clone(),
+        )
     }
 
     pub fn get_errors(&self) -> &Vec<String> {
@@ -184,7 +210,7 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
         if self.status == Status::Ready {
             return false;
         }
-        // it can happens if there's no result, but it's wrong, since PGN format says it's mandatory. 
+        // it can happens if there's no result, but it's wrong, since PGN format says it's mandatory.
         // However it may happen in variations
         if self.status == Status::Move && self.not_parsed.len() > 0 {
             self.moves.push(self.not_parsed.clone());
@@ -208,15 +234,18 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
                 let last_move_index = self.moves.last_index();
                 let variations = self.variations.get(&last_move_index);
                 if variations.is_some() && variations.unwrap().len() > 0 {
-                    let av_move_comments = match self.after_variations_comments.entry(last_move_index) {
-                        Entry::Occupied(o) => o.into_mut(),
-                        Entry::Vacant(v) => {
-                            v.insert(HashMap::new())
-                        }
-                    };
-                    av_move_comments.insert(self.variations[&last_move_index].last_index(), self.not_parsed.trim_right().to_string());
+                    let av_move_comments =
+                        match self.after_variations_comments.entry(last_move_index) {
+                            Entry::Occupied(o) => o.into_mut(),
+                            Entry::Vacant(v) => v.insert(HashMap::new()),
+                        };
+                    av_move_comments.insert(
+                        self.variations[&last_move_index].last_index(),
+                        self.not_parsed.trim_end().to_string(),
+                    );
                 } else {
-                    self.comments.insert(last_move_index, self.not_parsed.trim_right().to_string());
+                    self.comments
+                        .insert(last_move_index, self.not_parsed.trim_end().to_string());
                 }
             }
             self.not_parsed.clear();
@@ -232,7 +261,8 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
     fn parse_heading(&mut self, c: char) {
         if c == ']' {
             if !self.tag_key.is_empty() && !self.tag_value.is_empty() {
-                self.tags.insert(self.tag_key.clone(), self.tag_value.clone());
+                self.tags
+                    .insert(self.tag_key.clone(), self.tag_value.clone());
             }
             self.status = Status::Headings;
             self.tag_key.clear();
@@ -256,11 +286,9 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
                     let last_move_index = self.moves.last_index();
                     let moves_variations = match self.variations.entry(last_move_index) {
                         Entry::Occupied(o) => o.into_mut(),
-                        Entry::Vacant(v) => {
-                            v.insert(Vec::new())
-                        }
+                        Entry::Vacant(v) => v.insert(Vec::new()),
                     };
-                    moves_variations.push(self.not_parsed.trim_right().to_string());
+                    moves_variations.push(self.not_parsed.trim_end().to_string());
                 }
                 self.not_parsed.clear();
                 self.status = Status::Moves;
@@ -296,9 +324,7 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
                 let last_move_index = self.moves.last_index();
                 let move_nags = match self.nags.entry(last_move_index) {
                     Entry::Occupied(o) => o.into_mut(),
-                    Entry::Vacant(v) => {
-                        v.insert(Vec::new())
-                    }
+                    Entry::Vacant(v) => v.insert(Vec::new()),
                 };
                 move_nags.push(self.not_parsed.to_string());
             }
@@ -323,9 +349,10 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
             /*if self.line % 100_000 == 0 {
                 println!("{}", self.line);
             }*/
-            
+
             if count.is_err() {
-                self.errors.push(format!("Error in line {}: cannot read line.", self.line));
+                self.errors
+                    .push(format!("Error in line {}: cannot read line.", self.line));
                 continue;
             }
 
@@ -351,7 +378,7 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
                             return false;
                         } else {
                             if self.config.debug {
-                                println!("Returning game.", )
+                                println!("Returning game.",)
                             }
                             return true;
                         }
@@ -366,12 +393,12 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
                 }
 
                 if self.skip_game {
-                    if line.trim_right().is_empty() {
+                    if line.trim_end().is_empty() {
                         if self.status == Status::Moves {
                             self.status = Status::Headings;
                             self.skip_game = false;
                             if self.config.debug {
-                                println!("Now skip_game is false.", );
+                                println!("Now skip_game is false.",);
                             }
                         } else {
                             self.status = Status::Moves;
@@ -382,7 +409,6 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
                 }
 
                 for c in line.chars() {
-
                     if c == '\r' {
                         continue;
                     }
@@ -402,22 +428,26 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
                             // it's the new line after headings, so now there's moves
                             if self.status == Status::Headings {
                                 self.status = Status::Moves;
-                                
-                                self.skip_game = self.config.tag_filter.map_or_else(|| false, |f| !f(&self.tags));
-                                
+
+                                self.skip_game = self
+                                    .config
+                                    .tag_filter
+                                    .map_or_else(|| false, |f| !f(&self.tags));
+
                                 if self.skip_game {
                                     if self.config.debug {
-                                        println!("Empty line after Headings, now skip_game is true.", );
+                                        println!(
+                                            "Empty line after Headings, now skip_game is true.",
+                                        );
                                     }
                                     break;
                                 }
                             } else {
-
                                 // it's the new line after end of moves, so I add the new game and prepare to parse another
 
                                 if self.get_game() {
                                     if self.config.debug {
-                                        println!("Returning game.", )
+                                        println!("Returning game.",)
                                     }
                                     return true;
                                 }
@@ -443,13 +473,16 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
                         } else if c.is_whitespace() {
                             continue;
                         } else {
-                            self.skip_game = self.config.tag_filter.map_or_else(|| false, |f| !f(&self.tags));
+                            self.skip_game = self
+                                .config
+                                .tag_filter
+                                .map_or_else(|| false, |f| !f(&self.tags));
 
                             self.status = Status::Moves;
 
                             if self.skip_game {
                                 if self.config.debug {
-                                    println!("No heading after Headings, now skip_game is true.", );
+                                    println!("No heading after Headings, now skip_game is true.",);
                                 }
                                 break;
                             }
@@ -483,7 +516,7 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
                         }
                         continue;
                     }
-                    
+
                     if self.status == Status::GameResult {
                         if c.is_whitespace() {
                             self.result_from_moves = self.not_parsed.clone();
@@ -528,7 +561,6 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
                             self.status = Status::MoveUnknown;
                             self.not_parsed.push(c);
                         } else if c.is_whitespace() {
-
                         } else {
                             self.status = Status::Move;
                             self.not_parsed.push(c);
@@ -538,7 +570,6 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
                 self.buf.clear();
             }
         }
-
     }
 
     pub fn size(mut self) -> u64 {
@@ -551,7 +582,7 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
 
     fn clear(&mut self) {
         self.buf.clear();
-        self.moves.clear(); 
+        self.moves.clear();
         self.curr_move.clear();
         self.status = Status::Ready;
         self.not_parsed.clear();
@@ -562,50 +593,45 @@ impl <'a, R: Read> ChessParserIterator<'a,R> {
         self.comments.clear();
         self.tag_key.clear();
         self.tag_value.clear();
-        self.variation_count= 0;
+        self.variation_count = 0;
         self.nags.clear();
         self.last_char = char::from_digit(0, 10).unwrap();
     }
-
 }
 
 trait Sizable<T> {
-
     fn size(&self) -> Int;
 
     fn last_index(&self) -> Int;
-
 }
 
-impl <T> Sizable<T> for Vec<T> {
-
+impl<T> Sizable<T> for Vec<T> {
     fn size(&self) -> Int {
         return self.len() as Int;
     }
 
     fn last_index(&self) -> Int {
-        return self.size() -1;
+        return self.size() - 1;
     }
-
 }
 
 #[derive(Eq, PartialEq, Display)]
 enum Status {
-        Headings,
-        Heading,
-        HeadingValue,
-        Moves,
-        Variation,
-        Comment,
-        MoveUnknown, // can be a move number or a game result  
-        MoveNumber, 
-        GameResult,
-        Move,
-        NumericAnnotationGlyph,
-        Ready, // no char has been parsed
-    }
+    Headings,
+    Heading,
+    HeadingValue,
+    Moves,
+    Variation,
+    Comment,
+    MoveUnknown, // can be a move number or a game result
+    MoveNumber,
+    GameResult,
+    Move,
+    NumericAnnotationGlyph,
+    Ready, // no char has been parsed
+}
 
-impl <'a,R: Read> Iterator for ChessParserIterator<'a,R> {
+impl<'a, R: Read> Iterator for ChessParserIterator<'a, R> {
     type Item = ChessGameImpl;
 
     fn next(&mut self) -> Option<ChessGameImpl> {
@@ -617,9 +643,8 @@ impl <'a,R: Read> Iterator for ChessParserIterator<'a,R> {
     }
 }
 
-impl <'a,R: Read> ChessGame for ChessParserIterator<'a,R> {
-
-    fn get_tags(&self) -> &IndexMap<String,String> {
+impl<'a, R: Read> ChessGame for ChessParserIterator<'a, R> {
+    fn get_tags(&self) -> &IndexMap<String, String> {
         &self.tags
     }
 
@@ -631,7 +656,7 @@ impl <'a,R: Read> ChessGame for ChessParserIterator<'a,R> {
         self.comments.get(&-1)
     }
 
-    /** 
+    /**
      * # Arguments
      * * `after_move` is zero based.
      */
@@ -643,15 +668,15 @@ impl <'a,R: Read> ChessGame for ChessParserIterator<'a,R> {
         &self.result_from_moves
     }
 
-    fn initial_position(&self) -> Result<ChessPosition,String> {
+    fn initial_position(&self) -> Result<ChessPosition, String> {
         match self.tags.get(&Tag::FEN.to_string()) {
             // TODO error handling
             Some(fen) => FEN_PARSER.parse(fen),
-            _ => Result::Ok(ChessPosition::initial_position())
+            _ => Result::Ok(ChessPosition::initial_position()),
         }
     }
 
-    /** 
+    /**
      * # Arguments
      * * `after_move` is zero based.
      */
@@ -659,7 +684,7 @@ impl <'a,R: Read> ChessGame for ChessParserIterator<'a,R> {
         self.nags.get(&after_move)
     }
 
-    /** 
+    /**
      * # Arguments
      * * `after_move` is zero based.
      */
@@ -667,15 +692,19 @@ impl <'a,R: Read> ChessGame for ChessParserIterator<'a,R> {
         self.variations.get(&after_move)
     }
 
-    /** 
+    /**
      * # Arguments
      * * `after_move` is zero based.
      * * `after_variation_move` is zero based
      */
-    fn get_after_variation_comment(&self, after_move: Int, after_variation_move: Int) -> Option<&String> {
+    fn get_after_variation_comment(
+        &self,
+        after_move: Int,
+        after_variation_move: Int,
+    ) -> Option<&String> {
         match self.after_variations_comments.get(&after_move) {
             Some(avc) => avc.get(&after_variation_move),
-            _ => None
+            _ => None,
         }
     }
 }

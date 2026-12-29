@@ -2,12 +2,13 @@
 name = "chessrw"
 version = "0.1.0"
 authors = ["Enrico Benedetti <enrico_benedetti@yahoo.com>"]
+edition = "2024"
 
 [dependencies]
+clap = "~2.32"
+indexmap = "1.0.1"
+indicatif = "0.9.0"
+lazy_static = "1.1.0"
+separator = "0.3.1"
 strum = "0.10.0"
 strum_macros = "0.10.0"
-lazy_static = "1.1.0"
-clap = "~2.32"
-indicatif = "0.9.0"
-separator = "0.3.1"
-indexmap = "1.0.1"
