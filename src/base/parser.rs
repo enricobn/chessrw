@@ -335,8 +335,19 @@ impl<'a, R: Read> ChessParserIterator<'a, R> {
         }
     }
 
+    fn finish_progress(&mut self) {
+        if self.config.progress {
+            if self.bytes > 0 {
+                self.progress_bar.inc(self.bytes as u64);
+                self.bytes = 0;
+            }
+            self.progress_bar.finish();
+        }
+    }
+
     pub fn next_temp(&mut self) -> bool {
         if self.end_parse {
+            self.finish_progress();
             return false;
         }
 
@@ -368,13 +379,12 @@ impl<'a, R: Read> ChessParserIterator<'a, R> {
 
             if bytes <= 0 {
                 if self.moves.is_empty() {
-                    if self.config.progress {
-                        self.progress_bar.inc(self.bytes as u64);
-                    }
+                    self.finish_progress();
                     return false;
                 } else {
                     if self.get_game() {
                         if self.skip_game {
+                            self.finish_progress();
                             return false;
                         } else {
                             if self.config.debug {
